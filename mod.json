@@ -6,9 +6,9 @@
   },
   "id": "christan.ai-builder",
   "name": "AI Builder",
-  "version": "v1.0.0",
+  "version": "v1.1.0",
   "developer": "Christan Lee Baterna",
-  "description": "Describe a Geometry Dash level section and let AI place editor objects.",
+  "description": "AI level builder with a responsive editor popup, randomized Surprise Me generation, and platformer-aware prompts.",
   "settings": {
     "api-key": {
       "type": "string",
