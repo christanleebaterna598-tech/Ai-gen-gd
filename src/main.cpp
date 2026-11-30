@@ -111,7 +111,7 @@ protected:
         this->setTitle("AI Builder");
 
         m_input = TextInput::create(m_popupWidth - 40.f, "Describe your level section...");
-        this->addChildAtPosition(m_input, Anchor::Center, ccp(0.f, 24.f));
+        m_mainLayer->addChildAtPosition(m_input, Anchor::Center, ccp(0.f, 24.f));
 
         auto generateButton = CCMenuItemSpriteExtra::create(
             ButtonSprite::create("Generate"),
@@ -130,7 +130,7 @@ protected:
         generateButton->setPosition(ccp(-62.f, 0.f));
         surpriseButton->setPosition(ccp(62.f, 0.f));
         menu->setPosition(ccp(m_popupWidth / 2.f, 48.f));
-        this->addChild(menu);
+        m_mainLayer->addChild(menu);
 
         return true;
     }
