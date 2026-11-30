@@ -14,7 +14,10 @@ static constexpr char SYSTEM_PROMPT[] =
     "{\"id\": integer, \"x\": integer, \"y\": integer, "
     "\"rot\": optional number, \"scale\": optional number}. "
     "Coordinates are grid cells, 30 editor units per cell. x increases right, "
-    "y increases up. Use valid Geometry Dash 2.2 object IDs. Maximum 300 objects.";
+    "y increases up. Use valid Geometry Dash 2.2 object IDs. Maximum 300 objects. "
+    "Create coherent playable layouts. For platformer requests, design a route "
+    "with platforms, gaps, hazards, safe landing areas, and varied paths. "
+    "Do not invent song IDs or claim to configure music or trigger behavior.";
 
 static void showMessage(char const* message) {
     FLAlertLayer::create("AI Builder", message, "OK")->show();
