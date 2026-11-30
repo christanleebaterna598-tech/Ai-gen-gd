@@ -2,6 +2,9 @@
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/web.hpp>
+#include <algorithm>
+#include <array>
+#include <random>
 
 using namespace geode::prelude;
 
@@ -93,28 +96,60 @@ protected:
     Ref<LevelEditorLayer> m_editor;
     TextInput* m_input = nullptr;
     async::TaskHolder<web::WebResponse> m_request;
+    float m_popupWidth = 320.f;
 
     bool init(LevelEditorLayer* editor) {
-        if (!Popup::init(320.f, 190.f)) return false;
+        auto winSize = CCDirector::get()->getWinSize();
+        m_popupWidth = std::max(260.f, std::min(360.f, winSize.width - 24.f));
+        float popupHeight = std::max(170.f, std::min(210.f, winSize.height - 32.f));
+        if (!Popup::init(m_popupWidth, popupHeight)) return false;
 
         m_editor = editor;
         this->setTitle("AI Builder");
 
-        m_input = TextInput::create(280.f, "Describe your level section...");
-        this->addChildAtPosition(m_input, Anchor::Center, ccp(0.f, 18.f));
+        m_input = TextInput::create(m_popupWidth - 40.f, "Describe your level section...");
+        this->addChildAtPosition(m_input, Anchor::Center, ccp(0.f, 24.f));
 
-        auto button = CCMenuItemSpriteExtra::create(
+        auto generateButton = CCMenuItemSpriteExtra::create(
             ButtonSprite::create("Generate"),
             this,
             menu_selector(BuildPopup::onBuild)
         );
+        auto surpriseButton = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("Surprise Me"),
+            this,
+            menu_selector(BuildPopup::onSurprise)
+        );
 
         auto menu = CCMenu::create();
-        menu->addChild(button);
-        menu->setPosition(ccp(160.f, 48.f));
+        menu->addChild(generateButton);
+        menu->addChild(surpriseButton);
+        generateButton->setPosition(ccp(-62.f, 0.f));
+        surpriseButton->setPosition(ccp(62.f, 0.f));
+        menu->setPosition(ccp(m_popupWidth / 2.f, 48.f));
         this->addChild(menu);
 
         return true;
+    }
+
+    void onSurprise(CCObject*) {
+        static constexpr std::array<char const*, 8> ideas = {
+            "Create a surprising fast-paced classic mode section with alternating jumps, varied obstacle spacing, and a clear finish.",
+            "Create a platformer adventure room with a winding route, multiple platforms, safe landing areas, hazards, and a small optional challenge.",
+            "Create a mysterious cave-themed section with layered paths, compact jumps, wide platforms, and a dramatic final obstacle.",
+            "Create a colorful neon section with alternating low and high routes, rhythmic obstacle patterns, and varied structure silhouettes.",
+            "Create a difficult but readable challenge section with precise jumps, changing platform heights, and fair landing space.",
+            "Create a relaxed beginner-friendly platformer section with broad platforms, gentle gaps, clear hazards, and an easy route to the exit.",
+            "Create a chaotic-looking but playable classic section with varied obstacle patterns, short transitions, and a strong visual rhythm.",
+            "Create a floating-island platformer section with separated platforms, vertical movement, hazards, and an optional route."
+        };
+
+        static std::mt19937 rng(std::random_device{}());
+        std::uniform_int_distribution<size_t> pick(0, ideas.size() - 1);
+        if (m_input) {
+            m_input->setString(ideas[pick(rng)]);
+            onBuild(nullptr);
+        }
     }
 
     void onBuild(CCObject*) {
