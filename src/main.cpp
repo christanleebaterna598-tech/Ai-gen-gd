@@ -1,122 +1,137 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
+#include <Geode/utils/async.hpp>
 #include <Geode/utils/web.hpp>
 
 using namespace geode::prelude;
 
-static const char* SYSTEM_PROMPT =
+static constexpr char SYSTEM_PROMPT[] =
     "You build Geometry Dash levels using objects available in the editor. "
-    "Reply with ONLY a JSON array, no text and no code fences. Each item: "
-    "{\"id\":int,\"x\":int,\"y\":int,\"rot\":int(optional, degrees),"
-    "\"scale\":number(optional)}. x and y are grid cells (1 cell = 30 units), "
-    "x starts at 0 going right, y starts at 0 going up. Use real Geometry Dash "
-    "2.2 object IDs for blocks, spikes, saws, orbs, pads, portals, slopes, "
-    "decorations and anything else the request needs. Only use IDs you are "
-    "sure of. Maximum 300 objects.";
+    "Reply with ONLY a JSON array, no prose or code fences. Each item has "
+    "{\"id\": integer, \"x\": integer, \"y\": integer, "
+    "\"rot\": optional number, \"scale\": optional number}. "
+    "Coordinates are grid cells, 30 editor units per cell. x increases right, "
+    "y increases up. Use valid Geometry Dash 2.2 object IDs. Maximum 300 objects.";
 
-class BuildPopup : public Popup<LevelEditorLayer*> {
+static void showMessage(char const* message) {
+    FLAlertLayer::create("AI Builder", message, "OK")->show();
+}
+
+static void placeGeneratedObjects(LevelEditorLayer* editor, std::string response) {
+    if (!editor || !editor->m_objectLayer) {
+        showMessage("The level editor is no longer available.");
+        return;
+    }
+
+    auto first = response.find('[');
+    auto last = response.rfind(']');
+    if (first == std::string::npos || last == std::string::npos || last < first) {
+        showMessage("The AI response did not contain a JSON object list.");
+        return;
+    }
+
+    auto parsed = matjson::parse(response.substr(first, last - first + 1));
+    if (!parsed || !parsed.unwrap().isArray()) {
+        showMessage("Could not parse the AI response as a JSON array.");
+        return;
+    }
+
+    auto values = parsed.unwrap().asArray();
+    if (!values) {
+        showMessage("The AI response contained an invalid object list.");
+        return;
+    }
+
+    CCPoint origin = -editor->m_objectLayer->getPosition();
+    int placed = 0;
+    int skipped = 0;
+
+    for (auto const& item : values.unwrap()) {
+        if (placed >= 300) break;
+
+        int id = item["id"].asInt().unwrapOr(0);
+        int x = item["x"].asInt().unwrapOr(0);
+        int y = item["y"].asInt().unwrapOr(0);
+        if (id <= 0) {
+            ++skipped;
+            continue;
+        }
+
+        auto object = editor->createObject(
+            id,
+            origin + ccp(static_cast<float>(x) * 30.f + 15.f,
+                         static_cast<float>(y) * 30.f + 15.f),
+            false
+        );
+
+        if (!object) {
+            ++skipped;
+            continue;
+        }
+
+        if (auto rotation = item["rot"].asDouble()) {
+            object->setRotation(static_cast<float>(rotation.unwrap()));
+        }
+        if (auto scale = item["scale"].asDouble()) {
+            float value = static_cast<float>(scale.unwrap());
+            if (value >= 0.05f && value <= 10.f) {
+                object->setScale(value);
+            }
+        }
+        ++placed;
+    }
+
+    FLAlertLayer::create(
+        "AI Builder",
+        fmt::format("Placed {} objects. Skipped {} invalid objects.", placed, skipped).c_str(),
+        "OK"
+    )->show();
+}
+
+class BuildPopup : public geode::Popup {
 protected:
-    LevelEditorLayer* m_lel = nullptr;
+    Ref<LevelEditorLayer> m_editor;
     TextInput* m_input = nullptr;
-    EventListener<web::WebTask> m_listener;
+    async::TaskHolder<web::WebResponse> m_request;
 
-    bool setup(LevelEditorLayer* lel) override {
-        m_lel = lel;
+    bool init(LevelEditorLayer* editor) {
+        if (!Popup::init(320.f, 190.f)) return false;
+
+        m_editor = editor;
         this->setTitle("AI Builder");
 
-        m_input = TextInput::create(260.f, "e.g. a staircase with spikes");
-        m_mainLayer->addChildAtPosition(m_input, Anchor::Center, {0, 10});
+        m_input = TextInput::create(280.f, "Describe your level section...");
+        this->addChildAtPosition(m_input, Anchor::Center, ccp(0.f, 18.f));
 
-        auto btn = CCMenuItemSpriteExtra::create(
-            ButtonSprite::create("Build"),
+        auto button = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("Generate"),
             this,
             menu_selector(BuildPopup::onBuild)
         );
-        m_buttonMenu->addChildAtPosition(btn, Anchor::Bottom, {0, 30});
+
+        auto menu = CCMenu::create();
+        menu->addChild(button);
+        menu->setPosition(ccp(160.f, 48.f));
+        this->addChild(menu);
+
         return true;
     }
 
-    void place(std::string response) {
-        // Accept a JSON array even if the API surrounds it with extra text.
-        auto first = response.find('[');
-        auto last = response.rfind(']');
-        if (first == std::string::npos || last == std::string::npos || last < first) {
-            FLAlertLayer::create("AI Builder", "The AI response did not contain a JSON object list.", "OK")->show();
-            return;
-        }
-
-        response = response.substr(first, last - first + 1);
-        auto parsed = matjson::parse(response);
-        if (!parsed || !parsed.unwrap().isArray()) {
-            FLAlertLayer::create("AI Builder", "Could not read the AI response as a JSON array.", "OK")->show();
-            return;
-        }
-
-        auto objects = parsed.unwrap().asArray();
-        if (!objects) {
-            FLAlertLayer::create("AI Builder", "The AI response contained an invalid object list.", "OK")->show();
-            return;
-        }
-
-        // Place generated objects near the current editor view.
-        CCPoint origin = -m_lel->m_objectLayer->getPosition();
-        auto toolbox = ObjectToolbox::sharedState();
-        int placed = 0;
-        int skipped = 0;
-
-        for (auto& item : objects.unwrap()) {
-            if (placed >= 300) break;
-
-            int id = item["id"].asInt().unwrapOr(0);
-            auto frame = id > 0 ? toolbox->intKeyToFrame(id) : nullptr;
-            if (!frame || std::string(frame).empty()) {
-                skipped++;
-                continue;
-            }
-
-            int x = item["x"].asInt().unwrapOr(0);
-            int y = item["y"].asInt().unwrapOr(0);
-
-            auto object = m_lel->createObject(
-                id,
-                origin + ccp(x * 30.f + 15.f, y * 30.f + 15.f),
-                false
-            );
-
-            if (!object) {
-                skipped++;
-                continue;
-            }
-
-            if (auto rotation = item["rot"].asInt()) {
-                object->setRotation(static_cast<float>(rotation.unwrap()));
-            }
-            if (auto scale = item["scale"].asDouble()) {
-                float value = static_cast<float>(scale.unwrap());
-                if (value > 0.05f && value <= 10.f) {
-                    object->setScale(value);
-                }
-            }
-            placed++;
-        }
-
-        FLAlertLayer::create(
-            "AI Builder",
-            fmt::format("Placed {} objects. Skipped {} invalid objects.", placed, skipped).c_str(),
-            "OK"
-        )->show();
-    }
-
     void onBuild(CCObject*) {
+        if (!m_input || !m_editor) {
+            showMessage("The editor is no longer available.");
+            return;
+        }
+
         auto prompt = m_input->getString();
         if (prompt.empty()) {
-            FLAlertLayer::create("AI Builder", "Describe what you want to build first.", "OK")->show();
+            showMessage("Describe what you want to build first.");
             return;
         }
 
         auto key = Mod::get()->getSettingValue<std::string>("api-key");
         if (key.empty()) {
-            FLAlertLayer::create("AI Builder", "Set your Anthropic API key in the mod settings.", "OK")->show();
+            showMessage("Set your Anthropic API key in the mod settings first.");
             return;
         }
 
@@ -127,45 +142,49 @@ protected:
         body["messages"][0]["role"] = "user";
         body["messages"][0]["content"] = prompt;
 
-        Ref<BuildPopup> self = this;
-        m_listener.bind([self](web::WebTask::Event* event) {
-            if (auto* result = event->getValue()) {
-                auto json = result->json().unwrapOr(matjson::Value());
-
-                if (json.contains("error")) {
-                    auto message = json["error"]["message"].asString().unwrapOr("The API request failed.");
-                    FLAlertLayer::create("AI Builder", message.c_str(), "OK")->show();
-                    return;
-                }
-
-                auto content = json["content"].asArray();
-                if (!content || content.unwrap().empty()) {
-                    FLAlertLayer::create("AI Builder", "The API returned an empty response.", "OK")->show();
-                    return;
-                }
-
-                auto responseText = content.unwrap()[0]["text"].asString().unwrapOr("");
-                if (responseText.empty()) {
-                    FLAlertLayer::create("AI Builder", "The AI returned no build instructions.", "OK")->show();
-                    return;
-                }
-
-                self->place(responseText);
-            }
-        });
-
-        auto request = web::WebRequest();
+        web::WebRequest request;
         request.header("x-api-key", key);
         request.header("anthropic-version", "2023-06-01");
         request.header("content-type", "application/json");
         request.bodyJSON(body);
-        m_listener.setFilter(request.post("https://api.anthropic.com/v1/messages"));
+
+        Ref<LevelEditorLayer> editor = m_editor;
+        showMessage("Sending your build request. Please wait...");
+        m_request.spawn(
+            request.post("https://api.anthropic.com/v1/messages"),
+            [editor](web::WebResponse response) {
+                if (response.code() < 200 || response.code() >= 300) {
+                    showMessage("The AI service returned an error. Check your API key and account usage.");
+                    return;
+                }
+
+                auto json = response.json();
+                if (!json || json.unwrap().contains("error")) {
+                    showMessage("Could not read the AI service response.");
+                    return;
+                }
+
+                auto content = json.unwrap()["content"].asArray();
+                if (!content || content.unwrap().empty()) {
+                    showMessage("The AI returned an empty response.");
+                    return;
+                }
+
+                auto text = content.unwrap()[0]["text"].asString();
+                if (!text || text.unwrap().empty()) {
+                    showMessage("The AI returned no build instructions.");
+                    return;
+                }
+
+                placeGeneratedObjects(editor, text.unwrap());
+            }
+        );
     }
 
 public:
-    static BuildPopup* create(LevelEditorLayer* lel) {
+    static BuildPopup* create(LevelEditorLayer* editor) {
         auto popup = new BuildPopup();
-        if (popup->initAnchored(300.f, 160.f, lel)) {
+        if (popup->init(editor)) {
             popup->autorelease();
             return popup;
         }
@@ -175,22 +194,21 @@ public:
 };
 
 class $modify(AIEditorUI, EditorUI) {
-    bool init(LevelEditorLayer* lel) {
-        if (!EditorUI::init(lel)) return false;
+    bool init(LevelEditorLayer* editor) {
+        if (!EditorUI::init(editor)) return false;
 
         auto button = CCMenuItemExt::createSpriteExtra(
             ButtonSprite::create("AI"),
-            [lel](CCObject*) {
-                BuildPopup::create(lel)->show();
+            [editor](CCObject*) {
+                if (auto popup = BuildPopup::create(editor)) {
+                    popup->show();
+                }
             }
         );
 
         auto menu = CCMenu::create();
         menu->addChild(button);
-        menu->setPosition({
-            50.f,
-            CCDirector::get()->getWinSize().height - 30.f
-        });
+        menu->setPosition(ccp(48.f, CCDirector::get()->getWinSize().height - 28.f));
         this->addChild(menu, 100);
         return true;
     }
