@@ -140,7 +140,7 @@ protected:
         body["max_tokens"] = 4000;
         body["system"] = SYSTEM_PROMPT;
         body["messages"][0]["role"] = "user";
-        body["messages"][0]["content"] = prompt;
+        body["messages"][0]["content"] = prompt.c_str();
 
         web::WebRequest request;
         request.header("x-api-key", key);
