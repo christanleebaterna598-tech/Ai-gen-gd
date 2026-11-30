@@ -1,0 +1,9 @@
+build/
+build-*/
+cmake-build-*/
+.cache/
+*.geode
+*.dll
+*.so
+*.dylib
+*.pdb
